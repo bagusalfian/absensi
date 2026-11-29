@@ -718,7 +718,7 @@ export default function Page() {
       <div className="app">
         <header className="header">
           <div className="logo-row">
-            <div className="logo">📍</div>
+            <div className="logo"><img src="/logo.png" alt="Logo Absensi" /></div>
             <div>
               <h1>Absensi Kehadiran</h1>
               <p>Check-in &amp; check-out berbasis lokasi kantor</p>
@@ -808,7 +808,7 @@ export default function Page() {
     <div className="app">
       <header className="header">
         <div className="logo-row">
-          <div className="logo">📍</div>
+          <div className="logo"><img src="/logo.png" alt="Logo Absensi" /></div>
           <div style={{ flex: 1 }}>
             <h1>Absensi Kehadiran</h1>
             <p>Check-in &amp; check-out berbasis lokasi kantor</p>

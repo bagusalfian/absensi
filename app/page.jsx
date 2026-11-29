@@ -90,6 +90,51 @@ function getPosition() {
   });
 }
 
+// Sapaan berdasarkan jam WIB.
+function greetingFor(d) {
+  const h = Number(new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Jakarta', hour: 'numeric', hourCycle: 'h23',
+  }).format(d));
+  if (h >= 5 && h < 11) return 'Selamat Pagi';
+  if (h >= 11 && h < 15) return 'Selamat Siang';
+  if (h >= 15 && h < 19) return 'Selamat Sore';
+  return 'Selamat Malam';
+}
+
+// Ikon inline SVG (tanpa emoji).
+function SvgIcon({ size = 22, children }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
+  );
+}
+function IconHome({ size = 22 }) {
+  return (<SvgIcon size={size}><path d="M3 11.5 12 4l9 7.5" /><path d="M5.5 10v10h13V10" /></SvgIcon>);
+}
+function IconHistory({ size = 22 }) {
+  return (<SvgIcon size={size}><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></SvgIcon>);
+}
+function IconRekap({ size = 22 }) {
+  return (<SvgIcon size={size}><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 2.5h6V6H9z" /><path d="M9 11h6M9 15h4" /></SvgIcon>);
+}
+function IconSettings({ size = 22 }) {
+  return (<SvgIcon size={size}><circle cx="12" cy="12" r="3.2" /><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M18.5 5.5l-1.8 1.8M7.3 16.7l-1.8 1.8" /></SvgIcon>);
+}
+function IconUsers({ size = 22 }) {
+  return (<SvgIcon size={size}><circle cx="9" cy="8" r="3.5" /><path d="M3.5 20c.6-3.4 2.8-5 5.5-5s4.9 1.6 5.5 5" /><circle cx="17" cy="9" r="2.6" /><path d="M15.8 14.6c2.7-.3 4.3 1.3 4.7 4.4" /></SvgIcon>);
+}
+function IconPin({ size = 22 }) {
+  return (<SvgIcon size={size}><path d="M12 21s-6.5-5.4-6.5-10.5a6.5 6.5 0 1 1 13 0C18.5 15.6 12 21 12 21z" /><circle cx="12" cy="10.5" r="2.3" /></SvgIcon>);
+}
+function IconCheck({ size = 22 }) {
+  return (<SvgIcon size={size}><path d="M4.5 12.5l5 5 10-11" /></SvgIcon>);
+}
+function IconCamera({ size = 22 }) {
+  return (<SvgIcon size={size}><path d="M4 8h3l2-2.5h6L17 8h3v11H4V8z" /><circle cx="12" cy="13" r="3.2" /></SvgIcon>);
+}
+function IconExit({ size = 22 }) {
+  return (<SvgIcon size={size}><path d="M14 4h5v16h-5" /><path d="M3 12h11M10 8l4 4-4 4" /></SvgIcon>);
+}
+
 export default function Page() {
   const [tab, setTab] = useState('beranda');
   const [loaded, setLoaded] = useState(false);
@@ -229,7 +274,7 @@ export default function Page() {
 
   // Karyawan tidak boleh berada di tab admin.
   useEffect(() => {
-    if (loaded && session && session.role !== 'admin' && (tab === 'pengaturan' || tab === 'karyawan')) {
+    if (loaded && session && session.role !== 'admin' && (tab === 'pengaturan' || tab === 'karyawan' || tab === 'rekap')) {
       setTab('beranda');
     }
   }, [loaded, session, tab]);
@@ -716,33 +761,29 @@ export default function Page() {
   if (!session) {
     return (
       <div className="app">
-        <header className="header">
-          <div className="logo-row">
-            <div className="logo"><img src="/logo.png" alt="Logo Absensi" /></div>
-            <div>
-              <h1>Absensi Kehadiran</h1>
-              <p>Check-in &amp; check-out berbasis lokasi kantor</p>
-            </div>
-          </div>
+        <header className="hero">
+          <div className="hero-logo"><img src="/logo.png" alt="Logo Absensi" /></div>
+          <h1>ABSENSI KEHADIRAN</h1>
+          <p>{(settings.officeName || 'Kantor Pemerintah Desa Kalitengkek').toUpperCase()}</p>
         </header>
 
-        <div className="card">
+        <div className="card overlap">
           <p className="kicker">Masuk</p>
           <h2>Login Absensi</h2>
           <p className="sub">Silakan login dengan akun Anda untuk mencatat absensi.</p>
 
           {fbStatus === 'checking' && (
-            <div className="msg msg-info">📡 Menghubungkan ke Firebase…</div>
+            <div className="msg msg-info">Menghubungkan ke server…</div>
           )}
           {fbStatus === 'no-config' && (
             <div className="msg msg-error">
-              ⚠️ <b>Firebase belum disambungkan.</b> Config Firebase belum diisi di aplikasi ini.
+              <b>Server belum disambungkan.</b> Config belum diisi di aplikasi ini.
               Login tidak bisa dilakukan — hubungi admin.
             </div>
           )}
           {fbStatus === 'error' && (
             <div className="msg msg-error">
-              ⚠️ <b>Tidak bisa terhubung ke Firebase.</b> {fbError || 'Periksa koneksi internet, lalu muat ulang halaman.'}
+              <b>Tidak bisa terhubung ke server.</b> {fbError || 'Periksa koneksi internet, lalu muat ulang halaman.'}
             </div>
           )}
 
@@ -778,7 +819,7 @@ export default function Page() {
           {fbStatus === 'ready' && adminIsDefault && (
             <div className="msg msg-info" style={{ marginTop: 16 }}>
               <b>Akun admin bawaan:</b> username <b>admin</b> • password <b>admin123</b><br />
-              ⚠️ <b>Segera ganti password</b> ini di tab Pengaturan setelah login pertama, supaya hanya Anda yang bisa masuk sebagai admin.
+              <b>Segera ganti password</b> ini di tab Pengaturan setelah login pertama, supaya hanya Anda yang bisa masuk sebagai admin.
             </div>
           )}
         </div>
@@ -795,32 +836,73 @@ export default function Page() {
     );
   }
 
-  const locBoxClass =
-    loc.status === 'ok' && officeSet && inArea ? 'loc-box loc-ok' :
-    loc.status === 'ok' && officeSet && !inArea ? 'loc-box loc-bad' :
-    loc.status === 'loading' ? 'loc-box loc-idle' :
-    loc.status === 'idle' ? 'loc-box loc-idle' :
-    'loc-box loc-warn';
+  const locStripClass =
+    loc.status === 'ok' && officeSet && inArea ? 'loc-strip ok' :
+    loc.status === 'ok' && officeSet && !inArea ? 'loc-strip bad' :
+    'loc-strip idle';
 
   const canAbsen = officeSet && loc.status === 'ok' && inArea && !busy && fbStatus === 'ready';
 
+  // Statistik bulan berjalan (dari data yang sudah dimuat, sesuai hak lihat akun ini).
+  const monthPrefix = todayKey.slice(0, 7);
+  const monthRows = visibleHistory.filter((r) => r.tanggal && r.tanggal.startsWith(monthPrefix));
+  const statHadir = monthRows.filter((r) => r.jamMasuk).length;
+  const statTerlambat = monthRows.filter((r) => r.status && r.status.startsWith('Terlambat')).length;
+
+  // Daftar riwayat (dipakai tab Riwayat dan tab Rekap — tampilan dan handler sama).
+  const historyList = filteredHistory.length === 0 ? (
+    <div className="empty">Belum ada data absensi.<br />Lakukan check-in “Hadir” di tab Beranda saat berada di kantor.</div>
+  ) : (
+    <div style={{ marginTop: 8 }}>
+      {[...filteredHistory].sort((a, b) => (a.tanggal < b.tanggal ? 1 : -1)).map((r) => (
+        <div className="hist-item" key={`${r.tanggal}-${r.username || 'tanpa-akun'}`}>
+          <div className="hist-head">
+            <span className="d">{fmtDateShort(r.tanggal)}</span>
+            <span>
+              <span className={`badge ${r.status === 'Tepat Waktu' ? 'badge-green' : 'badge-red'}`}>{r.status || '—'}</span>{' '}
+              {isAdmin && <button className="del-btn" onClick={() => deleteRecord(r.tanggal, r.username)}>Hapus</button>}
+            </span>
+          </div>
+          {isAdmin && (
+            <div className="hist-meta" style={{ marginTop: 6, marginBottom: 0 }}>
+              {r.nama || r.username || 'Karyawan'} (@{r.username || '-'})
+            </div>
+          )}
+          <div className="hist-grid">
+            <div className="cell"><span className="k">Masuk</span><span className="v">{r.jamMasuk ? `${r.jamMasuk} WIB` : '—'}</span></div>
+            <div className="cell"><span className="k">Pulang</span><span className="v">{r.jamPulang ? `${r.jamPulang} WIB` : '—'}</span></div>
+            <div className="cell"><span className="k">Durasi kerja</span><span className="v">{r.jamPulang ? (r.durasiKerja || fmtDuration(minutesBetween(r.jamMasuk, r.jamPulang))) : 'Belum pulang'}</span></div>
+            <div className="cell"><span className="k">Jarak saat absen</span><span className="v">{r.jarak != null ? `${r.jarak} m` : '—'}</span></div>
+          </div>
+          <div className="hist-meta">
+            Lokasi masuk: {r.masukLat != null ? `${r.masukLat.toFixed(5)}, ${r.masukLng.toFixed(5)}` : '—'}
+            {r.pulangLat != null && <> • Lokasi pulang: {r.pulangLat.toFixed(5)}, {r.pulangLng.toFixed(5)}</>}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
   return (
     <div className="app">
-      <header className="header">
-        <div className="logo-row">
-          <div className="logo"><img src="/logo.png" alt="Logo Absensi" /></div>
-          <div style={{ flex: 1 }}>
-            <h1>Absensi Kehadiran</h1>
-            <p>Check-in &amp; check-out berbasis lokasi kantor</p>
-          </div>
-          <button className="btn btn-ghost btn-small" onClick={doLogout}>Keluar</button>
-        </div>
-        <div className="who-bar">
-          👤 {session.nama} <span className={`badge ${isAdmin ? 'badge-orange' : 'badge-green'}`}>{isAdmin ? 'Admin' : 'Karyawan'}</span>
-          <span className="who-username">@{session.username}</span>
-          <span className="who-username">{liveOn ? '• Live' : '• Server'}</span>
-        </div>
+      <header className="hero">
+        <button className="hero-logout" onClick={doLogout}>Keluar</button>
+        <div className="hero-logo"><img src="/logo.png" alt="Logo Absensi" /></div>
+        <h1>ABSENSI KEHADIRAN</h1>
+        <p>{(settings.officeName || 'Kantor').toUpperCase()}</p>
       </header>
+
+      <div className="profile-card">
+        <div className="avatar">{(session.nama || '?').trim().charAt(0).toUpperCase()}</div>
+        <div className="profile-info">
+          <div className="profile-name">{session.nama}</div>
+          <div className="profile-role">{isAdmin ? 'Administrator' : 'Karyawan'} • @{session.username}</div>
+          <span className="profile-badge"><span className="dot" />Aktif</span>
+        </div>
+        <div className="greeting">
+          {greetingFor(now)},<br />{session.nama.split(' ')[0]}!
+        </div>
+      </div>
 
       {fbStatus !== 'ready' && (
         <div className="msg msg-error" style={{ marginBottom: 16 }}>
@@ -830,59 +912,70 @@ export default function Page() {
 
       {tab === 'beranda' && (
         <>
-          <div className="card">
-            <div className="clock">
-              <div className="time">{fmtTime(now)}</div>
-              <div className="date">{fmtDateLong(now)} WIB</div>
-              <div className="who">👤 {session.nama}</div>
-              <div className="who">🏢 Kantor: {settings.officeName || 'Belum dinamai'}</div>
-            </div>
+          <p className="section-title">Presence Status</p>
+          <div className="presence-card">
+            <div className="presence-label">PRESENSI HARI INI</div>
+            <div className="presence-time">{fmtTime(now)} WIB</div>
+            <div className="presence-date">{fmtDateLong(now)} WIB</div>
 
             {!officeSet && (
               <div className="msg msg-error">
-                ⚠️ <b>Titik kantor belum disetel.</b> Absensi tidak bisa dilakukan sebelum titik kantor ditentukan. {isAdmin ? 'Buka tab Pengaturan → tekan “Gunakan Lokasi Saat Ini” saat kamu berada di kantor, atau isi latitude/longitude manual.' : 'Minta admin untuk menyetelnya di tab Pengaturan.'}
+                <b>Titik kantor belum disetel.</b> Absensi tidak bisa dilakukan sebelum titik kantor ditentukan. {isAdmin ? 'Buka tab Pengaturan → tekan “Gunakan Lokasi Saat Ini” saat kamu berada di kantor, atau isi latitude/longitude manual.' : 'Minta admin untuk menyetelnya di tab Pengaturan.'}
               </div>
             )}
 
-            <div className={locBoxClass}>
-              {loc.status === 'loading' && <>📡 Mengambil lokasi GPS…</>}
-              {loc.status === 'idle' && <>📡 Lokasi belum diambil. Tekan “Perbarui Lokasi”.</>}
+            <div className={locStripClass}>
+              {loc.status === 'loading' && (
+                <span className="loc-text">Mengambil lokasi GPS…</span>
+              )}
+              {loc.status === 'idle' && (
+                <span className="loc-text">Lokasi belum diambil. Tekan “Perbarui Lokasi”.</span>
+              )}
               {loc.status === 'ok' && officeSet && (
                 <>
-                  {inArea ? '✅ Di dalam area kantor' : '❌ Di luar area kantor'}
-                  <span className="dist">Jarak: {Math.round(distance)} m <span style={{ fontSize: 14 }}>(batas {settings.radius} m)</span></span>
-                  <span className="coords">GPS: {loc.lat.toFixed(6)}, {loc.lng.toFixed(6)}{loc.accuracy != null ? ` • akurasi ±${Math.round(loc.accuracy)} m` : ''}</span>
+                  <IconPin size={18} />
+                  <span className="loc-text">
+                    {inArea ? `Lokasi: ${settings.officeName || 'Kantor'} (Dalam Jangkauan)` : 'Di luar area kantor'}
+                    <span className="loc-sub">Jarak: {Math.round(distance)} m (batas {settings.radius} m){loc.accuracy != null ? ` • akurasi ±${Math.round(loc.accuracy)} m` : ''}</span>
+                    <span className="loc-sub">GPS: {loc.lat.toFixed(6)}, {loc.lng.toFixed(6)}</span>
+                  </span>
+                  {inArea && <IconCheck size={20} />}
                 </>
               )}
               {loc.status === 'ok' && !officeSet && (
                 <>
-                  📍 Lokasi ditemukan
-                  <span className="coords">GPS: {loc.lat.toFixed(6)}, {loc.lng.toFixed(6)}{loc.accuracy != null ? ` • akurasi ±${Math.round(loc.accuracy)} m` : ''}</span>
+                  <IconPin size={18} />
+                  <span className="loc-text">
+                    Lokasi ditemukan
+                    <span className="loc-sub">GPS: {loc.lat.toFixed(6)}, {loc.lng.toFixed(6)}{loc.accuracy != null ? ` • akurasi ±${Math.round(loc.accuracy)} m` : ''}</span>
+                  </span>
                 </>
               )}
               {(loc.status === 'denied' || loc.status === 'unavailable' || loc.status === 'unsupported') && (
-                <>{loc.error}</>
+                <span className="loc-text">{loc.error}</span>
               )}
             </div>
 
             <button className="btn btn-ghost btn-block" onClick={refreshLocation} disabled={loc.status === 'loading'}>
-              🔄 Perbarui Lokasi
+              Perbarui Lokasi
             </button>
 
-            <div className="btn-row">
+            <div className="absen-row">
               <button
-                className="btn btn-primary"
+                className="absen-btn absen-masuk"
                 disabled={!canAbsen || (today && today.jamMasuk)}
                 onClick={() => doAbsen('masuk')}
               >
-                {busy ? '…' : '✅ Hadir'}
+                <IconCamera size={30} />
+                {busy ? '…' : 'ABSEN MASUK'}
               </button>
               <button
-                className="btn btn-dark"
+                className="absen-btn absen-pulang"
                 disabled={!canAbsen || !today || !today.jamMasuk || today.jamPulang}
                 onClick={() => doAbsen('pulang')}
               >
-                {busy ? '…' : '🏠 Pulang'}
+                <IconExit size={30} />
+                {busy ? '…' : 'ABSEN PULANG'}
               </button>
             </div>
 
@@ -895,28 +988,35 @@ export default function Page() {
             ) : null}
 
             {msg && <div className={`msg msg-${msg.type}`}>{msg.text}</div>}
-
-            {today && (
-              <div className="today-box">
-                <p className="kicker">Absensi Hari Ini</p>
-                <div className="today-row">
-                  <span className="label">Masuk</span>
-                  <span className="value">{today.jamMasuk ? `${today.jamMasuk} WIB` : '—'}</span>
-                  {today.status && (
-                    <span className={`badge ${today.status === 'Tepat Waktu' ? 'badge-green' : 'badge-red'}`}>{today.status}</span>
-                  )}
-                </div>
-                <div className="today-row">
-                  <span className="label">Pulang</span>
-                  <span className="value">{today.jamPulang ? `${today.jamPulang} WIB` : '—'}</span>
-                </div>
-                <div className="today-row">
-                  <span className="label">Durasi kerja</span>
-                  <span className="value">{today.jamPulang ? (today.durasiKerja || fmtDuration(minutesBetween(today.jamMasuk, today.jamPulang))) : '—'}</span>
-                </div>
-              </div>
-            )}
           </div>
+
+          {today && (
+            <div className="card">
+              <p className="kicker">Absensi Hari Ini</p>
+              <div className="today-row">
+                <span className="label">Masuk</span>
+                <span className="value">{today.jamMasuk ? `${today.jamMasuk} WIB` : '—'}</span>
+                {today.status && (
+                  <span className={`badge ${today.status === 'Tepat Waktu' ? 'badge-green' : 'badge-red'}`}>{today.status}</span>
+                )}
+              </div>
+              <div className="today-row">
+                <span className="label">Pulang</span>
+                <span className="value">{today.jamPulang ? `${today.jamPulang} WIB` : '—'}</span>
+              </div>
+              <div className="today-row">
+                <span className="label">Durasi kerja</span>
+                <span className="value">{today.jamPulang ? (today.durasiKerja || fmtDuration(minutesBetween(today.jamMasuk, today.jamPulang))) : '—'}</span>
+              </div>
+            </div>
+          )}
+
+          <p className="section-title">Riwayat Presensi</p>
+          <div className="stat-grid">
+            <div className="stat-cell hadir"><span className="k">Hadir</span><span className="v">{statHadir}</span></div>
+            <div className="stat-cell terlambat"><span className="k">Terlambat</span><span className="v">{statTerlambat}</span></div>
+          </div>
+          <p className="stat-note">Bulan berjalan • {isAdmin ? 'Semua karyawan' : session.nama}{liveOn ? ' • diperbarui otomatis' : ''}</p>
 
           <div className="note">
             <b>Catatan:</b> Absen hanya tercatat kalau kamu berada di dalam area kantor
@@ -936,72 +1036,47 @@ export default function Page() {
           </p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
             <button className="btn btn-ghost btn-small" onClick={refreshFromServer} disabled={refreshing}>
-              {refreshing ? 'Memuat…' : '🔄 Muat Ulang dari Server'}
+              {refreshing ? 'Memuat…' : 'Muat Ulang dari Server'}
             </button>
           </div>
-          {isAdmin && (
-            <div className="field">
-              <label>Filter karyawan</label>
-              <select
-                value={filterUser}
-                onChange={(e) => setFilterUser(e.target.value)}
-                style={{ width: '100%', padding: '12px 14px', fontSize: 15, fontWeight: 600, border: '1.5px solid #e5e7eb', borderRadius: 14, background: '#fff', color: '#111111', outline: 'none' }}
-              >
-                <option value="semua">Semua karyawan</option>
-                {users.filter((u) => u.role === 'karyawan' || !u.role).map((u) => (
-                  <option key={u.username} value={u.username}>{u.nama} (@{u.username})</option>
-                ))}
-                <option value="admin">Administrator (@admin)</option>
-              </select>
-            </div>
-          )}
-          {isAdmin && (
-            <>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button className="btn btn-primary btn-small" onClick={exportCsv} disabled={filteredHistory.length === 0}>
-                  ⬇️ Unduh Excel (.csv)
-                </button>
-                <button className="btn btn-ghost btn-small" onClick={exportTxt} disabled={filteredHistory.length === 0}>
-                  Unduh .txt
-                </button>
-              </div>
-              <p className="hint" style={{ fontSize: 12, color: '#6b7280', fontWeight: 500, marginTop: 8, lineHeight: 1.5 }}>
-                File .csv bisa langsung dibuka di Microsoft Excel (pemisah titik koma, sesuai Excel Indonesia). Data diambil dari server Firebase.
-              </p>
-            </>
-          )}
-          {filteredHistory.length === 0 ? (
-            <div className="empty">Belum ada data absensi.<br />Lakukan check-in “Hadir” di tab Beranda saat berada di kantor.</div>
-          ) : (
-            <div style={{ marginTop: 8 }}>
-              {[...filteredHistory].sort((a, b) => (a.tanggal < b.tanggal ? 1 : -1)).map((r) => (
-                <div className="hist-item" key={`${r.tanggal}-${r.username || 'tanpa-akun'}`}>
-                  <div className="hist-head">
-                    <span className="d">{fmtDateShort(r.tanggal)}</span>
-                    <span>
-                      <span className={`badge ${r.status === 'Tepat Waktu' ? 'badge-green' : 'badge-red'}`}>{r.status || '—'}</span>{' '}
-                      {isAdmin && <button className="del-btn" onClick={() => deleteRecord(r.tanggal, r.username)}>Hapus</button>}
-                    </span>
-                  </div>
-                  {isAdmin && (
-                    <div className="hist-meta" style={{ marginTop: 6, marginBottom: 0 }}>
-                      👤 {r.nama || r.username || 'Karyawan'} (@{r.username || '-'})
-                    </div>
-                  )}
-                  <div className="hist-grid">
-                    <div className="cell"><span className="k">Masuk</span><span className="v">{r.jamMasuk ? `${r.jamMasuk} WIB` : '—'}</span></div>
-                    <div className="cell"><span className="k">Pulang</span><span className="v">{r.jamPulang ? `${r.jamPulang} WIB` : '—'}</span></div>
-                    <div className="cell"><span className="k">Durasi kerja</span><span className="v">{r.jamPulang ? (r.durasiKerja || fmtDuration(minutesBetween(r.jamMasuk, r.jamPulang))) : 'Belum pulang'}</span></div>
-                    <div className="cell"><span className="k">Jarak saat absen</span><span className="v">{r.jarak != null ? `${r.jarak} m` : '—'}</span></div>
-                  </div>
-                  <div className="hist-meta">
-                    Lokasi masuk: {r.masukLat != null ? `${r.masukLat.toFixed(5)}, ${r.masukLng.toFixed(5)}` : '—'}
-                    {r.pulangLat != null && <> • Lokasi pulang: {r.pulangLat.toFixed(5)}, {r.pulangLng.toFixed(5)}</>}
-                  </div>
-                </div>
+          {historyList}
+        </div>
+      )}
+
+      {tab === 'rekap' && isAdmin && (
+        <div className="card">
+          <p className="kicker">Rekap</p>
+          <h2>Rekap Absensi</h2>
+          <p className="sub">
+            {filteredHistory.length} hari tercatat • Semua karyawan
+            {liveOn ? ' • diperbarui otomatis' : ''}
+          </p>
+          <div className="field">
+            <label>Filter karyawan</label>
+            <select
+              value={filterUser}
+              onChange={(e) => setFilterUser(e.target.value)}
+              style={{ width: '100%', padding: '12px 14px', fontSize: 15, fontWeight: 600, border: '1.5px solid #e5e7eb', borderRadius: 14, background: '#fff', color: '#111111', outline: 'none' }}
+            >
+              <option value="semua">Semua karyawan</option>
+              {users.filter((u) => u.role === 'karyawan' || !u.role).map((u) => (
+                <option key={u.username} value={u.username}>{u.nama} (@{u.username})</option>
               ))}
-            </div>
-          )}
+              <option value="admin">Administrator (@admin)</option>
+            </select>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn btn-primary btn-small" onClick={exportCsv} disabled={filteredHistory.length === 0}>
+              Unduh Excel (.csv)
+            </button>
+            <button className="btn btn-ghost btn-small" onClick={exportTxt} disabled={filteredHistory.length === 0}>
+              Unduh .txt
+            </button>
+          </div>
+          <p className="hint" style={{ fontSize: 12, color: '#6b7280', fontWeight: 500, marginTop: 8, lineHeight: 1.5 }}>
+            File .csv bisa langsung dibuka di Microsoft Excel (pemisah titik koma, sesuai Excel Indonesia). Data diambil dari server Firebase.
+          </p>
+          {historyList}
         </div>
       )}
 
@@ -1028,7 +1103,7 @@ export default function Page() {
             <div className="field">
               <label>Titik lokasi kantor (barometer absensi)</label>
               <button className="btn btn-primary btn-block" onClick={setOfficeFromCurrent} disabled={busy} style={{ marginTop: 0 }}>
-                📍 Gunakan Lokasi Saat Ini
+                Gunakan Lokasi Saat Ini
               </button>
               <p className="hint">Tekan saat kamu sedang berada di kantor — posisi HP saat itu akan dijadikan titik kantor.</p>
               <p className="hint">Titik awal sudah diisi dari link Google Maps: <b>Kantor Pemerintah Desa Kalitengkek</b> (-7.58514, 109.99364). Bila kurang tepat, tekan tombol di atas saat kamu berada di kantor untuk mengunci titik yang persis.</p>
@@ -1077,7 +1152,7 @@ export default function Page() {
             </div>
 
             <button className="btn btn-primary btn-block" onClick={saveSettingsForm} disabled={busy}>
-              💾 Simpan Pengaturan ke Server
+              Simpan Pengaturan ke Server
             </button>
 
             {saveNote && <div className="msg msg-ok">{saveNote}</div>}
@@ -1183,7 +1258,7 @@ export default function Page() {
             <div className="hist-item">
               <div className="hist-head">
                 <span className="d">Administrator</span>
-                <span className="badge badge-orange">Admin</span>
+                <span className="badge badge-blue">Admin</span>
               </div>
               <div className="hist-meta">Username: @{settings.adminUser || 'admin'} • Akun admin tidak bisa dihapus.</div>
             </div>
@@ -1191,13 +1266,14 @@ export default function Page() {
         </div>
       )}
 
-      <nav className="nav" style={{ gridTemplateColumns: isAdmin ? '1fr 1fr 1fr 1fr' : '1fr 1fr' }}>
-        <button className={tab === 'beranda' ? 'active' : ''} onClick={() => setTab('beranda')}>🏠 Beranda</button>
-        <button className={tab === 'riwayat' ? 'active' : ''} onClick={() => setTab('riwayat')}>🗓️ Riwayat</button>
+      <nav className="nav" style={{ gridTemplateColumns: isAdmin ? 'repeat(5, 1fr)' : 'repeat(2, 1fr)' }}>
+        <button className={tab === 'beranda' ? 'active' : ''} onClick={() => setTab('beranda')}><IconHome /><span>Beranda</span><span className="nav-dot" /></button>
+        <button className={tab === 'riwayat' ? 'active' : ''} onClick={() => setTab('riwayat')}><IconHistory /><span>Riwayat</span><span className="nav-dot" /></button>
         {isAdmin && (
           <>
-            <button className={tab === 'pengaturan' ? 'active' : ''} onClick={() => setTab('pengaturan')}>⚙️ Pengaturan</button>
-            <button className={tab === 'karyawan' ? 'active' : ''} onClick={() => setTab('karyawan')}>👥 Karyawan</button>
+            <button className={tab === 'rekap' ? 'active' : ''} onClick={() => setTab('rekap')}><IconRekap /><span>Rekap</span><span className="nav-dot" /></button>
+            <button className={tab === 'pengaturan' ? 'active' : ''} onClick={() => setTab('pengaturan')}><IconSettings /><span>Pengaturan</span><span className="nav-dot" /></button>
+            <button className={tab === 'karyawan' ? 'active' : ''} onClick={() => setTab('karyawan')}><IconUsers /><span>Karyawan</span><span className="nav-dot" /></button>
           </>
         )}
       </nav>

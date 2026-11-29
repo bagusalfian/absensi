@@ -1,4 +1,4 @@
-const CACHE = 'absensi-v2';
+const CACHE = 'absensi-v3';
 const ASSETS = ['/', '/manifest.webmanifest', '/logo.png', '/icon-192.png', '/icon-512.png', '/icon-maskable.png', '/icon.svg', '/icon-maskable.svg'];
 
 self.addEventListener('install', (event) => {

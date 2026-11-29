@@ -162,6 +162,13 @@ a { color: inherit; }
 }
 .note b { color: #111111; }
 
+.credit {
+  text-align: center;
+  font-size: 12px; color: #6b7280; font-weight: 600;
+  margin: 18px 0 4px;
+}
+.credit b { color: #111111; }
+
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }

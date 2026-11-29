@@ -786,6 +786,8 @@ export default function Page() {
           Password tersimpan sebagai teks biasa di database (bukan enkripsi) — cukup untuk
           kebutuhan kantor desa, <b>bukan pengaman tingkat bank</b>.
         </div>
+
+        <p className="credit">Created by <b>Bagus Alfiansyah</b></p>
       </div>
     );
   }

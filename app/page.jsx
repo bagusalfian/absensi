@@ -1084,7 +1084,6 @@ export default function Page() {
 
             <div className="msg msg-info" style={{ marginTop: 16 }}>
               Status titik kantor: <b>{officeSet ? `${settings.officeName || 'Kantor'} (${settings.officeLat}, ${settings.officeLng}) • radius ${settings.radius} m` : 'Belum disetel'}</b>
-              <br />Server Firebase: <b>{fbStatus === 'ready' ? `tersambung (project ${fbProject || '-'})` : 'belum tersambung'}</b>
             </div>
           </div>
 
@@ -1115,27 +1114,6 @@ export default function Page() {
                 ⚠️ Password admin masih <b>admin123</b> (bawaan). Segera ganti supaya hanya Anda yang bisa masuk sebagai admin.
               </div>
             )}
-          </div>
-
-          <div className="card">
-            <p className="kicker">Firebase</p>
-            <h2>Koneksi Firebase</h2>
-            <p className="sub">
-              Status: <b>{fbStatus === 'ready' ? `tersambung (project ${fbProject || '-'})` : fbStatus === 'no-config' ? 'config belum diisi' : 'tidak tersambung'}</b>.
-              Tempel config JSON dari Firebase Console di bawah ini bila ingin mengganti koneksi tanpa rebuild — config ini tersimpan di perangkat ini saja.
-            </p>
-            <div className="field">
-              <label>Config Firebase (JSON)</label>
-              <textarea
-                rows={6}
-                value={cfgText}
-                onChange={(e) => setCfgText(e.target.value)}
-                placeholder='{"apiKey": "...", "authDomain": "...", "projectId": "...", "storageBucket": "...", "messagingSenderId": "...", "appId": "..."}'
-                style={{ width: '100%', padding: '12px 14px', fontSize: 13, fontWeight: 600, border: '1.5px solid #e5e7eb', borderRadius: 14, background: '#fff', color: '#111111', outline: 'none', fontFamily: 'monospace' }}
-              />
-            </div>
-            {cfgNote && <div className={`msg msg-${cfgNote.type}`}>{cfgNote.text}</div>}
-            <button className="btn btn-dark btn-block" onClick={saveFirebaseConfig}>Simpan Config &amp; Muat Ulang</button>
           </div>
 
           <div className="note">

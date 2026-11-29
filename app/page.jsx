@@ -61,13 +61,16 @@ function fmtDateShort(key) {
 }
 
 function minutesBetween(t1, t2) {
-  const [h1, m1, s1] = t1.split(':').map(Number);
-  const [h2, m2, s2] = t2.split(':').map(Number);
+  // Jam tersimpan bisa berformat "11.39.27" (locale id-ID, pemisah titik)
+  // atau "08:00:00" (dari pengaturan). Samakan dulu ke pemisah ':'.
+  const norm = (t) => String(t).replace(/\./g, ':');
+  const [h1, m1, s1] = norm(t1).split(':').map(Number);
+  const [h2, m2, s2] = norm(t2).split(':').map(Number);
   return (h2 * 60 + m2 + s2 / 60) - (h1 * 60 + m1 + s1 / 60);
 }
 
 function fmtDuration(min) {
-  if (min == null || min < 0) return '—';
+  if (min == null || isNaN(min) || min < 0) return '—';
   const h = Math.floor(min / 60);
   const m = Math.round(min % 60);
   return h > 0 ? `${h} jam ${m} mnt` : `${m} mnt`;
@@ -916,10 +919,9 @@ export default function Page() {
           </div>
 
           <div className="note">
-            <b>Catatan:</b> Absensi memakai GPS perangkat dan membutuhkan izin lokasi serta koneksi HTTPS.
-            Check-in dan check-out hanya tercatat bila kamu berada dalam radius {settings.radius} m dari titik kantor,
-            dan data langsung tersimpan di server Firebase sehingga admin bisa melihatnya secara real-time.
-            Aplikasi ini berbasis kepercayaan + radius lokasi — GPS yang dipalsukan (mock location) tidak dapat dideteksi oleh aplikasi web sederhana ini.
+            <b>Catatan:</b> Absen hanya tercatat kalau kamu berada di dalam area kantor
+            (maksimal {settings.radius} m dari titik kantor). Pastikan izin lokasi di HP sudah aktif.
+            Data absen langsung tersimpan di server, jadi admin bisa melihatnya secara real-time.
           </div>
         </>
       )}

@@ -29,12 +29,11 @@ a { color: inherit; }
   position: relative;
 }
 .hero-logo {
-  width: 76px; height: 76px; border-radius: 50%;
-  background: #fff; margin: 0 auto 12px;
+  width: 76px; height: 76px; margin: 0 auto 12px;
   display: flex; align-items: center; justify-content: center;
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.25);
+  background: transparent;
 }
-.hero-logo img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; display: block; }
+.hero-logo img { width: 76px; height: 76px; border-radius: 18px; object-fit: cover; display: block; }
 .hero h1 {
   color: #fff; font-size: 20px; font-weight: 800;
   margin: 0; letter-spacing: 1.5px;

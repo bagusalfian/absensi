@@ -1059,11 +1059,11 @@ export default function Page() {
               <div className="field">
                 <label>Radius area (meter)</label>
                 <input
-                  type="number" min="10" step="10"
+                  type="number" min="5" step="5"
                   value={settings.radius}
-                  onChange={(e) => setSettings({ ...settings, radius: Math.max(10, Number(e.target.value) || 100) })}
+                  onChange={(e) => setSettings({ ...settings, radius: Math.max(5, Number(e.target.value) || 100) })}
                 />
-                <p className="hint">Absen hanya valid di dalam radius ini dari titik kantor.</p>
+                <p className="hint">Absen hanya valid di dalam radius ini dari titik kantor. Minimal 5 m.</p>
               </div>
               <div className="field">
                 <label>Jam masuk kerja</label>

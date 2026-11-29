@@ -18,6 +18,7 @@ const DEFAULT_SETTINGS = {
   jamMasuk: '08:00',
   adminUser: 'admin',
   adminPass: 'admin123',
+  titikTerkunci: false,
 };
 
 // Jarak (meter) antara dua titik koordinat — rumus Haversine.
@@ -432,6 +433,7 @@ export default function Page() {
         jamMasuk: next.jamMasuk,
         adminUser: next.adminUser,
         adminPass: next.adminPass,
+        titikTerkunci: !!next.titikTerkunci,
       }, { merge: true });
       setSettingsDocExists(true);
       try { localStorage.setItem(LS_SETTINGS_CACHE, JSON.stringify(next)); } catch (e) {}
@@ -529,6 +531,10 @@ export default function Page() {
 
   const setOfficeFromCurrent = async () => {
     setSaveNote('');
+    if (settingsRef.current.titikTerkunci) {
+      setSaveNote('Titik kantor sedang TERKUNCI — buka dulu kuncinya di bawah ini sebelum mengubah titik kantor.');
+      return;
+    }
     setBusy(true);
     try {
       const pos = await getPosition();
@@ -1102,11 +1108,23 @@ export default function Page() {
 
             <div className="field">
               <label>Titik lokasi kantor (barometer absensi)</label>
-              <button className="btn btn-primary btn-block" onClick={setOfficeFromCurrent} disabled={busy} style={{ marginTop: 0 }}>
+              <button className="btn btn-primary btn-block" onClick={setOfficeFromCurrent} disabled={busy || settings.titikTerkunci} style={{ marginTop: 0 }}>
                 Gunakan Lokasi Saat Ini
               </button>
               <p className="hint">Tekan saat kamu sedang berada di kantor — posisi HP saat itu akan dijadikan titik kantor.</p>
               <p className="hint">Titik awal sudah diisi dari link Google Maps: <b>Kantor Pemerintah Desa Kalitengkek</b> (-7.58514, 109.99364). Bila kurang tepat, tekan tombol di atas saat kamu berada di kantor untuk mengunci titik yang persis.</p>
+              <button
+                type="button"
+                className="btn btn-dark btn-block"
+                onClick={() => setSettings({ ...settings, titikTerkunci: !settings.titikTerkunci })}
+              >
+                {settings.titikTerkunci ? '🔓 Buka Kunci Titik Kantor' : '🔒 Kunci Titik Kantor'}
+              </button>
+              <p className="hint">
+                {settings.titikTerkunci
+                  ? 'Titik kantor TERKUNCI — tombol lokasi dan kolom latitude/longitude tidak bisa diubah sampai kunci dibuka. Tekan “Simpan Pengaturan ke Server” supaya kunci tersimpan.'
+                  : 'Kunci titik kantor supaya tidak berpindah karena tidak sengaja ketekan. Setelah dikunci, tombol lokasi dan kolom koordinat tidak bisa diubah sampai kunci dibuka.'}
+              </p>
             </div>
 
             <div className="field-row">
@@ -1115,6 +1133,7 @@ export default function Page() {
                 <input
                   type="number" step="any"
                   value={settings.officeLat ?? ''}
+                  disabled={settings.titikTerkunci}
                   onChange={(e) => setSettings({ ...settings, officeLat: e.target.value === '' ? null : Number(e.target.value) })}
                   placeholder="-7.571667"
                 />
@@ -1124,6 +1143,7 @@ export default function Page() {
                 <input
                   type="number" step="any"
                   value={settings.officeLng ?? ''}
+                  disabled={settings.titikTerkunci}
                   onChange={(e) => setSettings({ ...settings, officeLng: e.target.value === '' ? null : Number(e.target.value) })}
                   placeholder="109.932861"
                 />
@@ -1158,7 +1178,7 @@ export default function Page() {
             {saveNote && <div className="msg msg-ok">{saveNote}</div>}
 
             <div className="msg msg-info" style={{ marginTop: 16 }}>
-              Status titik kantor: <b>{officeSet ? `${settings.officeName || 'Kantor'} (${settings.officeLat}, ${settings.officeLng}) • radius ${settings.radius} m` : 'Belum disetel'}</b>
+              Status titik kantor: <b>{officeSet ? `${settings.officeName || 'Kantor'} (${settings.officeLat}, ${settings.officeLng}) • radius ${settings.radius} m${settings.titikTerkunci ? ' • TERKUNCI 🔒' : ''}` : 'Belum disetel'}</b>
             </div>
           </div>
 

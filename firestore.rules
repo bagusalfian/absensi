@@ -1,0 +1,18 @@
+rules_version = '2';
+
+// Aturan Firestore untuk aplikasi Absensi Kehadiran (kantor desa).
+//
+// CATATAN JUJUR: aturan ini terbuka — siapa pun yang memegang config Firebase
+// aplikasi ini (apiKey & projectId yang tertanam di aplikasi) bisa membaca dan
+// menulis seluruh data. Ini aturan sederhana untuk kebutuhan internal kantor
+// desa dengan pengguna yang dikenal, BUKAN pengaman tingkat bank. Password
+// karyawan tersimpan sebagai teks biasa di Firestore (bukan enkripsi).
+// Bila kelak butuh pengaman lebih ketat, aktifkan Firebase Authentication dan
+// batasi penulisan berdasarkan uid pengguna.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if true;
+    }
+  }
+}

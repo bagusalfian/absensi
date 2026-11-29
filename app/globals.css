@@ -30,6 +30,11 @@ a { color: inherit; }
 }
 .header h1 { font-size: 22px; font-weight: 800; margin: 0; letter-spacing: -0.5px; }
 .header p { margin: 2px 0 0; color: #6b7280; font-size: 13px; font-weight: 600; }
+.who-bar {
+  display: flex; align-items: center; gap: 8px; margin-top: 12px;
+  font-size: 13px; font-weight: 700;
+}
+.who-bar .who-username { color: #6b7280; font-weight: 600; }
 
 .card {
   background: #ffffff;

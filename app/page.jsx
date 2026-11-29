@@ -1,17 +1,23 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
+  onSnapshot,
+} from 'firebase/firestore';
+import { getDb, getActiveConfig, saveStoredConfig } from '../lib/firebase';
 
-const LS_SETTINGS = 'absensi-settings-v1';
-const LS_HISTORY = 'absensi-history-v1';
+const LS_SETTINGS_CACHE = 'absensi-settings-v1';
+const LS_SESSION = 'absensi-session-v1';
 
 const DEFAULT_SETTINGS = {
-  nama: 'Karyawan',
   officeName: 'Kantor Pemerintah Desa Kalitengkek',
   officeLat: -7.58514,
   officeLng: 109.99364,
   radius: 150,
   jamMasuk: '08:00',
+  adminUser: 'admin',
+  adminPass: 'admin123',
 };
 
 // Jarak (meter) antara dua titik koordinat — rumus Haversine.
@@ -94,16 +100,123 @@ export default function Page() {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
-  // Muat data tersimpan.
+  // --- Firebase ---
+  const [fbStatus, setFbStatus] = useState('checking'); // checking | no-config | error | ready
+  const [fbError, setFbError] = useState('');
+  const [fbProject, setFbProject] = useState('');
+  const [settingsDocExists, setSettingsDocExists] = useState(false);
+  const [liveOn, setLiveOn] = useState(false); // onSnapshot aktif?
+
+  // --- Login & peran (data akun dari Firestore, BUKAN localStorage) ---
+  const [users, setUsers] = useState([]); // karyawan dari koleksi `karyawan`
+  const [session, setSession] = useState(null); // { username, nama, role } — hanya sesi yang disimpan lokal
+  const [loginForm, setLoginForm] = useState({ username: '', password: '' });
+  const [loginError, setLoginError] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [filterUser, setFilterUser] = useState('semua');
+  const [newUser, setNewUser] = useState({ nama: '', username: '', password: '' });
+  const [userNote, setUserNote] = useState(null);
+  const [pwChange, setPwChange] = useState({ lama: '', baru: '', konfirmasi: '' });
+  const [pwNote, setPwNote] = useState(null);
+  const [rowPw, setRowPw] = useState({}); // username -> password baru (di Kelola Karyawan)
+  const [cfgText, setCfgText] = useState('');
+  const [cfgNote, setCfgNote] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const isAdmin = session && session.role === 'admin';
+  const adminIsDefault = settings.adminUser === 'admin' && settings.adminPass === 'admin123';
+
+  // Muat pengaturan + daftar karyawan dari Firestore; pulihkan sesi login.
   useEffect(() => {
+    let cancelled = false;
+    // Salinan terakhir pengaturan (tampilan saja) dari cache lokal.
     try {
-      const s = localStorage.getItem(LS_SETTINGS);
-      if (s) setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(s) });
-      const h = localStorage.getItem(LS_HISTORY);
-      if (h) setHistory(JSON.parse(h));
-    } catch (e) { /* abaikan */ }
-    setLoaded(true);
+      const cached = localStorage.getItem(LS_SETTINGS_CACHE);
+      if (cached) setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(cached) });
+    } catch (e) {}
+    const db = getDb();
+    if (!db) {
+      setFbStatus('no-config');
+      setLoaded(true);
+      return undefined;
+    }
+    const cfg = getActiveConfig();
+    if (cfg) setFbProject(cfg.projectId || '');
+    (async () => {
+      try {
+        const sSnap = await getDoc(doc(db, 'pengaturan', 'utama'));
+        if (cancelled) return;
+        if (sSnap.exists()) {
+          const data = sSnap.data();
+          setSettingsDocExists(true);
+          setSettings((prev) => {
+            const next = { ...DEFAULT_SETTINGS, ...prev, ...data };
+            try { localStorage.setItem(LS_SETTINGS_CACHE, JSON.stringify(next)); } catch (e) {}
+            return next;
+          });
+        }
+        const kSnap = await getDocs(collection(db, 'karyawan'));
+        if (cancelled) return;
+        setUsers(kSnap.docs.map((d) => ({ username: d.id, ...d.data() })));
+        // Pulihkan sesi login (hanya identitas; data tetap dari server).
+        try {
+          const sess = localStorage.getItem(LS_SESSION);
+          if (sess) {
+            const parsed = JSON.parse(sess);
+            if (parsed.role === 'admin') {
+              const st = sSnap.exists() ? sSnap.data() : DEFAULT_SETTINGS;
+              if (parsed.username === (st.adminUser || 'admin')) {
+                setSession({ username: parsed.username, nama: 'Administrator', role: 'admin' });
+              }
+            } else {
+              const found = kSnap.docs.map((d) => ({ username: d.id, ...d.data() }))
+                .find((x) => x.username === parsed.username);
+              if (found) setSession({ username: found.username, nama: found.nama, role: 'karyawan' });
+            }
+          }
+        } catch (e) {}
+        setFbStatus('ready');
+      } catch (err) {
+        if (cancelled) return;
+        setFbStatus('error');
+        setFbError(err && err.message ? String(err.message) : 'Tidak bisa terhubung ke Firebase.');
+      } finally {
+        if (!cancelled) setLoaded(true);
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Langganan real-time koleksi absensi (+ karyawan) setelah Firebase siap.
+  useEffect(() => {
+    if (fbStatus !== 'ready') return undefined;
+    const db = getDb();
+    if (!db) return undefined;
+    let unsubAbs = null;
+    let unsubKar = null;
+    try {
+      unsubAbs = onSnapshot(
+        collection(db, 'absensi'),
+        (snap) => {
+          setHistory(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+          setLiveOn(true);
+        },
+        () => { setLiveOn(false); },
+      );
+      unsubKar = onSnapshot(
+        collection(db, 'karyawan'),
+        (snap) => setUsers(snap.docs.map((d) => ({ username: d.id, ...d.data() }))),
+        () => {},
+      );
+    } catch (e) {
+      setLiveOn(false);
+    }
+    return () => {
+      if (unsubAbs) unsubAbs();
+      if (unsubKar) unsubKar();
+    };
+  }, [fbStatus]);
 
   // Jam berjalan.
   useEffect(() => {
@@ -111,14 +224,93 @@ export default function Page() {
     return () => clearInterval(t);
   }, []);
 
-  const persistSettings = (next) => {
-    setSettings(next);
-    try { localStorage.setItem(LS_SETTINGS, JSON.stringify(next)); } catch (e) {}
+  // Karyawan tidak boleh berada di tab admin.
+  useEffect(() => {
+    if (loaded && session && session.role !== 'admin' && (tab === 'pengaturan' || tab === 'karyawan')) {
+      setTab('beranda');
+    }
+  }, [loaded, session, tab]);
+
+  const refreshFromServer = useCallback(async () => {
+    const db = getDb();
+    if (!db) return;
+    setRefreshing(true);
+    try {
+      const aSnap = await getDocs(collection(db, 'absensi'));
+      setHistory(aSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      const kSnap = await getDocs(collection(db, 'karyawan'));
+      setUsers(kSnap.docs.map((d) => ({ username: d.id, ...d.data() })));
+      const sSnap = await getDoc(doc(db, 'pengaturan', 'utama'));
+      if (sSnap.exists()) {
+        setSettingsDocExists(true);
+        const next = { ...DEFAULT_SETTINGS, ...sSnap.data() };
+        setSettings(next);
+        try { localStorage.setItem(LS_SETTINGS_CACHE, JSON.stringify(next)); } catch (e) {}
+      }
+      setMsg({ type: 'ok', text: 'Data terbaru dari server sudah dimuat.' });
+    } catch (err) {
+      setMsg({ type: 'error', text: 'Gagal memuat data dari server. Periksa koneksi internet, lalu coba lagi.' });
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
+
+  const doLogin = async (e) => {
+    if (e) e.preventDefault();
+    setLoginError('');
+    const db = getDb();
+    if (!db || fbStatus !== 'ready') {
+      setLoginError('Butuh internet & Firebase belum disambungkan — hubungi admin.');
+      return;
+    }
+    const username = loginForm.username.trim();
+    if (!username || !loginForm.password) {
+      setLoginError('Isi username dan password.');
+      return;
+    }
+    setLoginBusy(true);
+    try {
+      // Cocokkan dengan data server terbaru (bukan cache lokal).
+      const sSnap = await getDoc(doc(db, 'pengaturan', 'utama'));
+      const st = sSnap.exists() ? { ...DEFAULT_SETTINGS, ...sSnap.data() } : DEFAULT_SETTINGS;
+      if (username === (st.adminUser || 'admin')) {
+        if (loginForm.password === st.adminPass) {
+          const sess = { username, nama: 'Administrator', role: 'admin' };
+          setSession(sess);
+          try { localStorage.setItem(LS_SESSION, JSON.stringify(sess)); } catch (err) {}
+          setSettings(st);
+          setLoginForm({ username: '', password: '' });
+          setTab('beranda');
+          return;
+        }
+        setLoginError('Username atau password salah. Coba lagi.');
+        return;
+      }
+      const kSnap = await getDocs(collection(db, 'karyawan'));
+      const found = kSnap.docs.map((d) => ({ username: d.id, ...d.data() }))
+        .find((u) => u.username === username);
+      if (found && found.password === loginForm.password) {
+        const sess = { username: found.username, nama: found.nama, role: 'karyawan' };
+        setSession(sess);
+        try { localStorage.setItem(LS_SESSION, JSON.stringify(sess)); } catch (err) {}
+        setSettings(st);
+        setLoginForm({ username: '', password: '' });
+        setTab('beranda');
+      } else {
+        setLoginError('Username atau password salah. Coba lagi.');
+      }
+    } catch (err) {
+      setLoginError('Tidak bisa terhubung ke Firebase. Periksa koneksi internet, lalu coba lagi.');
+    } finally {
+      setLoginBusy(false);
+    }
   };
 
-  const persistHistory = (next) => {
-    setHistory(next);
-    try { localStorage.setItem(LS_HISTORY, JSON.stringify(next)); } catch (e) {}
+  const doLogout = () => {
+    setSession(null);
+    try { localStorage.removeItem(LS_SESSION); } catch (e) {}
+    setTab('beranda');
+    setMsg(null);
   };
 
   const officeSet =
@@ -159,19 +351,59 @@ export default function Page() {
     }
   }, []);
 
-  // Ambil lokasi saat pertama buka beranda.
+  // Ambil lokasi saat pertama buka beranda (setelah login).
   useEffect(() => {
-    if (loaded && tab === 'beranda' && loc.status === 'idle') refreshLocation();
+    if (loaded && session && tab === 'beranda' && loc.status === 'idle') refreshLocation();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded, tab]);
+  }, [loaded, session, tab]);
 
   const todayKey = fmtDateKey(now);
-  const today = history.find((r) => r.tanggal === todayKey);
+  // Riwayat yang boleh dilihat akun ini (disaring dari data server).
+  const visibleHistory = isAdmin
+    ? history
+    : history.filter((r) => r.username === (session ? session.username : ''));
+  const filteredHistory = isAdmin && filterUser !== 'semua'
+    ? visibleHistory.filter((r) => r.username === filterUser)
+    : visibleHistory;
+  const today = session
+    ? history.find((r) => r.tanggal === todayKey && r.username === session.username)
+    : undefined;
+
+  const saveSettingsToServer = async (next) => {
+    const db = getDb();
+    if (!db) {
+      setSaveNote('Firebase belum tersambung — pengaturan tidak tersimpan ke server.');
+      return false;
+    }
+    try {
+      await setDoc(doc(db, 'pengaturan', 'utama'), {
+        officeName: next.officeName,
+        officeLat: next.officeLat,
+        officeLng: next.officeLng,
+        radius: next.radius,
+        jamMasuk: next.jamMasuk,
+        adminUser: next.adminUser,
+        adminPass: next.adminPass,
+      }, { merge: true });
+      setSettingsDocExists(true);
+      try { localStorage.setItem(LS_SETTINGS_CACHE, JSON.stringify(next)); } catch (e) {}
+      return true;
+    } catch (err) {
+      setSaveNote('Gagal menyimpan pengaturan ke server. Periksa koneksi internet, lalu coba lagi.');
+      return false;
+    }
+  };
 
   const doAbsen = async (jenis) => {
+    if (!session) return;
     setMsg(null);
+    const db = getDb();
+    if (!db) {
+      setMsg({ type: 'error', text: 'Firebase belum tersambung — absen tidak bisa dikirim. Hubungi admin.' });
+      return;
+    }
     if (!officeSet) {
-      setMsg({ type: 'error', text: 'Titik kantor belum disetel. Buka tab Pengaturan dan tentukan titik kantor dulu.' });
+      setMsg({ type: 'error', text: 'Titik kantor belum disetel. Minta admin untuk menyetelnya di tab Pengaturan.' });
       return;
     }
     setBusy(true);
@@ -191,33 +423,48 @@ export default function Page() {
       }
 
       const jam = fmtTime(new Date());
-      let next;
+      const docId = `${todayKey}_${session.username}`;
+      const ref = doc(db, 'absensi', docId);
       if (jenis === 'masuk') {
+        if (today && today.jamMasuk) {
+          setMsg({ type: 'error', text: 'Kamu sudah check-in hari ini.' });
+          return;
+        }
         const lateMin = Math.round(minutesBetween(settings.jamMasuk + ':00', jam));
         const status = lateMin > 0 ? `Terlambat ${lateMin} menit` : 'Tepat Waktu';
-        const rec = {
+        await setDoc(ref, {
           tanggal: todayKey,
-          masukJam: jam, masukLat: lat, masukLng: lng, masukJarak: Math.round(d),
-          masukStatus: status, pulangJam: null, pulangLat: null, pulangLng: null, pulangJarak: null,
-        };
-        next = [rec, ...history.filter((r) => r.tanggal !== todayKey)];
-        setMsg({ type: 'ok', text: `Check-in berhasil pukul ${jam} — ${status} (jarak ${Math.round(d)} m dari kantor).` });
+          username: session.username,
+          nama: session.nama,
+          jamMasuk: jam,
+          jamPulang: null,
+          durasiKerja: null,
+          status,
+          jarak: Math.round(d),
+          keteranganLokasi: 'Di dalam area',
+          masukLat: lat,
+          masukLng: lng,
+          pulangLat: null,
+          pulangLng: null,
+          dibuatPada: new Date().toISOString(),
+        });
+        setMsg({ type: 'ok', text: `Check-in berhasil pukul ${jam} — ${status} (jarak ${Math.round(d)} m dari kantor). Data tersimpan di server.` });
       } else {
-        if (!today || !today.masukJam) {
+        if (!today || !today.jamMasuk) {
           setMsg({ type: 'error', text: 'Belum ada check-in hari ini. Lakukan check-in "Hadir" dulu sebelum pulang.' });
           return;
         }
-        const rec = {
-          ...today,
-          pulangJam: jam, pulangLat: lat, pulangLng: lng, pulangJarak: Math.round(d),
-        };
-        next = history.map((r) => (r.tanggal === todayKey ? rec : r));
-        const dur = fmtDuration(minutesBetween(today.masukJam, jam));
-        setMsg({ type: 'ok', text: `Check-out berhasil pukul ${jam} — durasi kerja hari ini ${dur} (jarak ${Math.round(d)} m dari kantor).` });
+        const dur = fmtDuration(minutesBetween(today.jamMasuk, jam));
+        await updateDoc(ref, {
+          jamPulang: jam,
+          durasiKerja: dur,
+          pulangLat: lat,
+          pulangLng: lng,
+        });
+        setMsg({ type: 'ok', text: `Check-out berhasil pukul ${jam} — durasi kerja hari ini ${dur} (jarak ${Math.round(d)} m dari kantor). Data tersimpan di server.` });
       }
-      persistHistory(next);
     } catch (err) {
-      let error = 'Lokasi tidak bisa didapatkan. Pastikan GPS aktif dan coba lagi.';
+      let error = 'Gagal mengirim absen ke server. Periksa koneksi internet, lalu coba lagi. Absen TIDAK tercatat.';
       if (err && err.message === 'unsupported') {
         error = 'Perangkat/browser ini tidak mendukung lokasi GPS. Absensi membutuhkan perangkat dengan GPS dan koneksi HTTPS.';
       } else if (err && err.code === 1) {
@@ -225,7 +472,7 @@ export default function Page() {
       } else if (err && err.code === 3) {
         error = 'Waktu pengambilan lokasi habis. Pastikan sinyal GPS bagus, lalu coba lagi.';
       }
-      setLoc({ status: 'denied', lat: null, lng: null, accuracy: null, error });
+      setLoc((p) => (p.status === 'ok' ? p : { status: 'denied', lat: null, lng: null, accuracy: null, error }));
       setMsg({ type: 'error', text: error });
     } finally {
       setBusy(false);
@@ -242,9 +489,12 @@ export default function Page() {
         officeLat: Number(pos.coords.latitude.toFixed(6)),
         officeLng: Number(pos.coords.longitude.toFixed(6)),
       };
-      persistSettings(next);
+      setSettings(next);
+      const ok = await saveSettingsToServer(next);
       setLoc({ status: 'ok', lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy, error: '' });
-      setSaveNote(`Titik kantor disetel ke posisi saat ini (${next.officeLat}, ${next.officeLng}).`);
+      setSaveNote(ok
+        ? `Titik kantor disetel ke posisi saat ini (${next.officeLat}, ${next.officeLng}) dan tersimpan di server.`
+        : 'Titik kantor diubah di layar ini, tetapi GAGAL tersimpan ke server.');
     } catch (err) {
       setSaveNote('Gagal mengambil lokasi. Pastikan GPS aktif dan izin lokasi diizinkan, lalu coba lagi.');
     } finally {
@@ -252,35 +502,166 @@ export default function Page() {
     }
   };
 
-  const deleteRecord = (tanggal) => {
-    if (!window.confirm(`Hapus absensi tanggal ${fmtDateShort(tanggal)}?`)) return;
-    persistHistory(history.filter((r) => r.tanggal !== tanggal));
+  const saveSettingsForm = async () => {
+    setSaveNote('');
+    setBusy(true);
+    const ok = await saveSettingsToServer(settingsRef.current);
+    setSaveNote(ok ? 'Pengaturan tersimpan di server.' : 'Gagal menyimpan pengaturan ke server.');
+    setBusy(false);
+  };
+
+  const deleteRecord = async (tanggal, username) => {
+    if (!isAdmin) return;
+    const db = getDb();
+    if (!db) return;
+    if (!window.confirm(`Hapus absensi tanggal ${fmtDateShort(tanggal)} (${username}) dari server?`)) return;
+    try {
+      await deleteDoc(doc(db, 'absensi', `${tanggal}_${username}`));
+    } catch (err) {
+      setMsg({ type: 'error', text: 'Gagal menghapus dari server. Periksa koneksi internet.' });
+    }
+  };
+
+  // --- Kelola karyawan (admin, data di Firestore) ---
+  const addUser = async (e) => {
+    if (e) e.preventDefault();
+    const db = getDb();
+    if (!db) {
+      setUserNote({ type: 'error', text: 'Firebase belum tersambung.' });
+      return;
+    }
+    const nama = newUser.nama.trim();
+    const username = newUser.username.trim();
+    const password = newUser.password;
+    if (!nama || !username || !password) {
+      setUserNote({ type: 'error', text: 'Nama, username, dan password wajib diisi.' });
+      return;
+    }
+    if (password.length < 4) {
+      setUserNote({ type: 'error', text: 'Password minimal 4 karakter.' });
+      return;
+    }
+    if (users.some((u) => u.username.toLowerCase() === username.toLowerCase()) || username.toLowerCase() === (settings.adminUser || 'admin').toLowerCase()) {
+      setUserNote({ type: 'error', text: `Username "${username}" sudah dipakai. Pilih username lain.` });
+      return;
+    }
+    try {
+      await setDoc(doc(db, 'karyawan', username), {
+        username, nama, password, dibuatPada: new Date().toISOString(),
+      });
+      setNewUser({ nama: '', username: '', password: '' });
+      setUserNote({ type: 'ok', text: `Karyawan "${nama}" (@${username}) berhasil ditambahkan ke server.` });
+    } catch (err) {
+      setUserNote({ type: 'error', text: 'Gagal menambah karyawan. Periksa koneksi internet, lalu coba lagi.' });
+    }
+  };
+
+  const resetUserPassword = async (username) => {
+    const db = getDb();
+    if (!db) return;
+    const baru = (rowPw[username] || '').trim();
+    if (baru.length < 4) {
+      setUserNote({ type: 'error', text: 'Password baru minimal 4 karakter.' });
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'karyawan', username), { password: baru });
+      setRowPw((p) => ({ ...p, [username]: '' }));
+      setUserNote({ type: 'ok', text: `Password @${username} berhasil diubah.` });
+    } catch (err) {
+      setUserNote({ type: 'error', text: 'Gagal mengubah password. Periksa koneksi internet.' });
+    }
+  };
+
+  const removeUser = async (username) => {
+    if (username === (settings.adminUser || 'admin')) return;
+    if (username === session.username) return;
+    const db = getDb();
+    if (!db) return;
+    const target = users.find((u) => u.username === username);
+    if (!window.confirm(`Hapus akun karyawan "${target ? target.nama : username}" (@${username}) dari server? Riwayat absensinya tetap tersimpan dan masih bisa dilihat admin.`)) return;
+    try {
+      await deleteDoc(doc(db, 'karyawan', username));
+      setUserNote({ type: 'ok', text: `Akun @${username} dihapus dari server.` });
+    } catch (err) {
+      setUserNote({ type: 'error', text: 'Gagal menghapus akun. Periksa koneksi internet.' });
+    }
+  };
+
+  // --- Ganti password admin sendiri (disimpan di pengaturan/utama) ---
+  const changeOwnPassword = async (e) => {
+    if (e) e.preventDefault();
+    const db = getDb();
+    if (!db) {
+      setPwNote({ type: 'error', text: 'Firebase belum tersambung.' });
+      return;
+    }
+    if (pwChange.lama !== settings.adminPass) {
+      setPwNote({ type: 'error', text: 'Password lama salah.' });
+      return;
+    }
+    if (pwChange.baru.length < 4) {
+      setPwNote({ type: 'error', text: 'Password baru minimal 4 karakter.' });
+      return;
+    }
+    if (pwChange.baru !== pwChange.konfirmasi) {
+      setPwNote({ type: 'error', text: 'Konfirmasi password baru tidak cocok.' });
+      return;
+    }
+    try {
+      await setDoc(doc(db, 'pengaturan', 'utama'), { adminPass: pwChange.baru }, { merge: true });
+      setSettings((p) => ({ ...p, adminPass: pwChange.baru }));
+      setPwChange({ lama: '', baru: '', konfirmasi: '' });
+      setPwNote({ type: 'ok', text: 'Password berhasil diubah. Gunakan password baru saat login berikutnya.' });
+    } catch (err) {
+      setPwNote({ type: 'error', text: 'Gagal mengubah password. Periksa koneksi internet.' });
+    }
+  };
+
+  // --- Config Firebase (admin, disimpan lokal; tanpa rebuild) ---
+  const saveFirebaseConfig = () => {
+    setCfgNote(null);
+    let parsed = null;
+    try {
+      parsed = JSON.parse(cfgText);
+    } catch (e) {
+      setCfgNote({ type: 'error', text: 'Teks bukan JSON yang valid. Tempel objek config Firebase persis seperti dari Firebase Console.' });
+      return;
+    }
+    if (!parsed.apiKey || !parsed.projectId) {
+      setCfgNote({ type: 'error', text: 'Config harus berisi apiKey dan projectId.' });
+      return;
+    }
+    saveStoredConfig(parsed);
+    setCfgNote({ type: 'ok', text: `Config tersimpan (project: ${parsed.projectId}). Halaman akan dimuat ulang untuk menyambung ke Firebase baru…` });
+    setTimeout(() => { window.location.reload(); }, 1200);
   };
 
   const exportCsv = () => {
+    if (!isAdmin) return;
     // CSV untuk Excel Indonesia: pemisah titik koma (;) + BOM UTF-8.
     const esc = (v) => {
       const s = v == null ? '' : String(v);
       return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
     const rows = [];
-    rows.push(['Tanggal', 'Nama', 'Jam Masuk', 'Jam Pulang', 'Durasi Kerja', 'Status', 'Jarak saat absen (meter)', 'Keterangan lokasi'].map(esc).join(';'));
-    [...history].sort((a, b) => (a.tanggal < b.tanggal ? 1 : -1)).forEach((r) => {
-      const status = !r.masukJam
+    rows.push(['Tanggal', 'Nama', 'Username', 'Jam Masuk', 'Jam Pulang', 'Durasi Kerja', 'Status', 'Jarak saat absen (meter)', 'Keterangan lokasi'].map(esc).join(';'));
+    [...filteredHistory].sort((a, b) => (a.tanggal < b.tanggal ? 1 : -1)).forEach((r) => {
+      const status = !r.jamMasuk
         ? '-'
-        : !r.pulangJam
-          ? `${r.masukStatus || '-'} (Belum Pulang)`
-          : (r.masukStatus || '-');
-      const ket = r.masukJarak != null && r.masukJarak <= settings.radius ? 'Di dalam area' : 'Di luar area';
+        : !r.jamPulang
+          ? `${r.status || '-'} (Belum Pulang)`
+          : (r.status || '-');
       rows.push([
         fmtDateShort(r.tanggal),
-        settings.nama || 'Karyawan',
-        r.masukJam ? `${r.masukJam} WIB` : '-',
-        r.pulangJam ? `${r.pulangJam} WIB` : '-',
-        r.pulangJam ? fmtDuration(minutesBetween(r.masukJam, r.pulangJam)) : '-',
+        r.nama || r.username || 'Karyawan',
+        r.username || '-',
+        r.jamMasuk ? `${r.jamMasuk} WIB` : '-',
+        r.jamPulang ? `${r.jamPulang} WIB` : '-',
+        r.jamPulang ? (r.durasiKerja || fmtDuration(minutesBetween(r.jamMasuk, r.jamPulang))) : '-',
         status,
-        r.masukJarak != null ? r.masukJarak : '-',
-        ket,
+        r.jarak != null ? r.jarak : '-',
+        r.keteranganLokasi || (r.jarak != null && r.jarak <= settings.radius ? 'Di dalam area' : 'Di luar area'),
       ].map(esc).join(';'));
     });
     const blob = new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' });
@@ -295,29 +676,31 @@ export default function Page() {
   };
 
   const exportTxt = () => {
+    if (!isAdmin) return;
     const lines = [];
     lines.push('ABSENSI KEHADIRAN');
-    lines.push(`Karyawan: ${settings.nama || 'Karyawan'}`);
+    lines.push(`Diekspor oleh: ${session.nama} (Admin)`);
+    lines.push(`Sumber data: Firebase (project ${fbProject || '-'})`);
     lines.push(`Titik kantor: ${officeSet ? `${settings.officeName || 'Kantor'} (${settings.officeLat}, ${settings.officeLng}, radius ${settings.radius} m)` : 'belum disetel'}`);
     lines.push(`Jam masuk kerja: ${settings.jamMasuk} WIB`);
     lines.push(`Diekspor: ${fmtDateLong(new Date())} ${fmtTime(new Date())} WIB`);
     lines.push('='.repeat(48));
-    if (history.length === 0) {
+    if (filteredHistory.length === 0) {
       lines.push('Belum ada data absensi.');
     } else {
-      [...history].sort((a, b) => (a.tanggal < b.tanggal ? 1 : -1)).forEach((r) => {
+      [...filteredHistory].sort((a, b) => (a.tanggal < b.tanggal ? 1 : -1)).forEach((r) => {
         lines.push('');
-        lines.push(fmtDateShort(r.tanggal));
-        lines.push(`  Masuk : ${r.masukJam || '-'} WIB — ${r.masukStatus || '-'} (jarak ${r.masukJarak != null ? r.masukJarak + ' m' : '-'})`);
-        lines.push(`  Pulang: ${r.pulangJam ? r.pulangJam + ' WIB' : '-'} (jarak ${r.pulangJarak != null ? r.pulangJarak + ' m' : '-'})`);
-        lines.push(`  Durasi kerja: ${r.pulangJam ? fmtDuration(minutesBetween(r.masukJam, r.pulangJam)) : 'belum pulang'}`);
+        lines.push(`${fmtDateShort(r.tanggal)} — ${r.nama || r.username || 'Karyawan'} (@${r.username || '-'})`);
+        lines.push(`  Masuk : ${r.jamMasuk || '-'} WIB — ${r.status || '-'} (jarak ${r.jarak != null ? r.jarak + ' m' : '-'})`);
+        lines.push(`  Pulang: ${r.jamPulang ? r.jamPulang + ' WIB' : '-'} (jarak ${r.pulangJarak != null ? r.pulangJarak + ' m' : '-'})`);
+        lines.push(`  Durasi kerja: ${r.jamPulang ? (r.durasiKerja || fmtDuration(minutesBetween(r.jamMasuk, r.jamPulang))) : 'belum pulang'}`);
       });
     }
     const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `absensi-${settings.nama ? settings.nama.replace(/\s+/g, '-').toLowerCase() : 'karyawan'}-${fmtDateKey(new Date())}.txt`;
+    a.download = `absensi-${fmtDateKey(new Date())}.txt`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -326,6 +709,87 @@ export default function Page() {
 
   if (!loaded) return null;
 
+  // --- Layar login (wajib sebelum masuk aplikasi; data dari Firebase) ---
+  if (!session) {
+    return (
+      <div className="app">
+        <header className="header">
+          <div className="logo-row">
+            <div className="logo">📍</div>
+            <div>
+              <h1>Absensi Kehadiran</h1>
+              <p>Check-in &amp; check-out berbasis lokasi kantor</p>
+            </div>
+          </div>
+        </header>
+
+        <div className="card">
+          <p className="kicker">Masuk</p>
+          <h2>Login Absensi</h2>
+          <p className="sub">Silakan login dengan akun Anda untuk mencatat absensi.</p>
+
+          {fbStatus === 'checking' && (
+            <div className="msg msg-info">📡 Menghubungkan ke Firebase…</div>
+          )}
+          {fbStatus === 'no-config' && (
+            <div className="msg msg-error">
+              ⚠️ <b>Firebase belum disambungkan.</b> Config Firebase belum diisi di aplikasi ini.
+              Login tidak bisa dilakukan — hubungi admin.
+            </div>
+          )}
+          {fbStatus === 'error' && (
+            <div className="msg msg-error">
+              ⚠️ <b>Tidak bisa terhubung ke Firebase.</b> {fbError || 'Periksa koneksi internet, lalu muat ulang halaman.'}
+            </div>
+          )}
+
+          <form onSubmit={doLogin}>
+            <div className="field">
+              <label>Username</label>
+              <input
+                type="text"
+                autoComplete="username"
+                value={loginForm.username}
+                onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })}
+                placeholder="contoh: admin"
+                disabled={fbStatus !== 'ready' || loginBusy}
+              />
+            </div>
+            <div className="field">
+              <label>Password</label>
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={loginForm.password}
+                onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+                placeholder="Password Anda"
+                disabled={fbStatus !== 'ready' || loginBusy}
+              />
+            </div>
+            {loginError && <div className="msg msg-error">{loginError}</div>}
+            <button className="btn btn-primary btn-block" type="submit" disabled={fbStatus !== 'ready' || loginBusy}>
+              {loginBusy ? 'Memeriksa…' : 'Masuk'}
+            </button>
+          </form>
+
+          {fbStatus === 'ready' && adminIsDefault && (
+            <div className="msg msg-info" style={{ marginTop: 16 }}>
+              <b>Akun admin bawaan:</b> username <b>admin</b> • password <b>admin123</b><br />
+              ⚠️ <b>Segera ganti password</b> ini di tab Pengaturan setelah login pertama, supaya hanya Anda yang bisa masuk sebagai admin.
+            </div>
+          )}
+        </div>
+
+        <div className="note">
+          <b>Catatan keamanan:</b> Akun dan catatan absensi tersimpan di Firebase (Google Cloud)
+          milik admin, sehingga absen dari HP mana pun masuk ke rekap yang sama.
+          Password tersimpan sebagai teks biasa di database (bukan enkripsi) — cukup untuk
+          kebutuhan kantor desa, <b>bukan pengaman tingkat bank</b>.
+        </div>
+      </div>
+    );
+  }
+
   const locBoxClass =
     loc.status === 'ok' && officeSet && inArea ? 'loc-box loc-ok' :
     loc.status === 'ok' && officeSet && !inArea ? 'loc-box loc-bad' :
@@ -333,19 +797,31 @@ export default function Page() {
     loc.status === 'idle' ? 'loc-box loc-idle' :
     'loc-box loc-warn';
 
-  const canAbsen = officeSet && loc.status === 'ok' && inArea && !busy;
+  const canAbsen = officeSet && loc.status === 'ok' && inArea && !busy && fbStatus === 'ready';
 
   return (
     <div className="app">
       <header className="header">
         <div className="logo-row">
           <div className="logo">📍</div>
-          <div>
+          <div style={{ flex: 1 }}>
             <h1>Absensi Kehadiran</h1>
             <p>Check-in &amp; check-out berbasis lokasi kantor</p>
           </div>
+          <button className="btn btn-ghost btn-small" onClick={doLogout}>Keluar</button>
+        </div>
+        <div className="who-bar">
+          👤 {session.nama} <span className={`badge ${isAdmin ? 'badge-orange' : 'badge-green'}`}>{isAdmin ? 'Admin' : 'Karyawan'}</span>
+          <span className="who-username">@{session.username}</span>
+          <span className="who-username">{liveOn ? '• Live' : '• Server'}</span>
         </div>
       </header>
+
+      {fbStatus !== 'ready' && (
+        <div className="msg msg-error" style={{ marginBottom: 16 }}>
+          ⚠️ <b>Tidak terhubung ke server Firebase.</b> {fbStatus === 'no-config' ? 'Config Firebase belum diisi — hubungi admin.' : 'Periksa koneksi internet, lalu muat ulang halaman.'}
+        </div>
+      )}
 
       {tab === 'beranda' && (
         <>
@@ -353,13 +829,13 @@ export default function Page() {
             <div className="clock">
               <div className="time">{fmtTime(now)}</div>
               <div className="date">{fmtDateLong(now)} WIB</div>
-              <div className="who">👤 {settings.nama || 'Karyawan'}</div>
+              <div className="who">👤 {session.nama}</div>
               <div className="who">🏢 Kantor: {settings.officeName || 'Belum dinamai'}</div>
             </div>
 
             {!officeSet && (
               <div className="msg msg-error">
-                ⚠️ <b>Titik kantor belum disetel.</b> Absensi tidak bisa dilakukan sebelum titik kantor ditentukan. Buka tab <b>Pengaturan</b> → tekan “Gunakan Lokasi Saat Ini” saat kamu berada di kantor, atau isi latitude/longitude manual.
+                ⚠️ <b>Titik kantor belum disetel.</b> Absensi tidak bisa dilakukan sebelum titik kantor ditentukan. {isAdmin ? 'Buka tab Pengaturan → tekan “Gunakan Lokasi Saat Ini” saat kamu berada di kantor, atau isi latitude/longitude manual.' : 'Minta admin untuk menyetelnya di tab Pengaturan.'}
               </div>
             )}
 
@@ -391,14 +867,14 @@ export default function Page() {
             <div className="btn-row">
               <button
                 className="btn btn-primary"
-                disabled={!canAbsen || (today && today.masukJam)}
+                disabled={!canAbsen || (today && today.jamMasuk)}
                 onClick={() => doAbsen('masuk')}
               >
                 {busy ? '…' : '✅ Hadir'}
               </button>
               <button
                 className="btn btn-dark"
-                disabled={!canAbsen || !today || !today.masukJam || today.pulangJam}
+                disabled={!canAbsen || !today || !today.jamMasuk || today.jamPulang}
                 onClick={() => doAbsen('pulang')}
               >
                 {busy ? '…' : '🏠 Pulang'}
@@ -420,18 +896,18 @@ export default function Page() {
                 <p className="kicker">Absensi Hari Ini</p>
                 <div className="today-row">
                   <span className="label">Masuk</span>
-                  <span className="value">{today.masukJam ? `${today.masukJam} WIB` : '—'}</span>
-                  {today.masukStatus && (
-                    <span className={`badge ${today.masukStatus === 'Tepat Waktu' ? 'badge-green' : 'badge-red'}`}>{today.masukStatus}</span>
+                  <span className="value">{today.jamMasuk ? `${today.jamMasuk} WIB` : '—'}</span>
+                  {today.status && (
+                    <span className={`badge ${today.status === 'Tepat Waktu' ? 'badge-green' : 'badge-red'}`}>{today.status}</span>
                   )}
                 </div>
                 <div className="today-row">
                   <span className="label">Pulang</span>
-                  <span className="value">{today.pulangJam ? `${today.pulangJam} WIB` : '—'}</span>
+                  <span className="value">{today.jamPulang ? `${today.jamPulang} WIB` : '—'}</span>
                 </div>
                 <div className="today-row">
                   <span className="label">Durasi kerja</span>
-                  <span className="value">{today.pulangJam ? fmtDuration(minutesBetween(today.masukJam, today.pulangJam)) : '—'}</span>
+                  <span className="value">{today.jamPulang ? (today.durasiKerja || fmtDuration(minutesBetween(today.jamMasuk, today.jamPulang))) : '—'}</span>
                 </div>
               </div>
             )}
@@ -439,7 +915,8 @@ export default function Page() {
 
           <div className="note">
             <b>Catatan:</b> Absensi memakai GPS perangkat dan membutuhkan izin lokasi serta koneksi HTTPS.
-            Check-in dan check-out hanya tercatat bila kamu berada dalam radius {settings.radius} m dari titik kantor.
+            Check-in dan check-out hanya tercatat bila kamu berada dalam radius {settings.radius} m dari titik kantor,
+            dan data langsung tersimpan di server Firebase sehingga admin bisa melihatnya secara real-time.
             Aplikasi ini berbasis kepercayaan + radius lokasi — GPS yang dipalsukan (mock location) tidak dapat dideteksi oleh aplikasi web sederhana ini.
           </div>
         </>
@@ -449,36 +926,69 @@ export default function Page() {
         <div className="card">
           <p className="kicker">Riwayat</p>
           <h2>Riwayat Absensi</h2>
-          <p className="sub">{history.length} hari tercatat • {settings.nama || 'Karyawan'}</p>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button className="btn btn-primary btn-small" onClick={exportCsv} disabled={history.length === 0}>
-              ⬇️ Unduh Excel (.csv)
-            </button>
-            <button className="btn btn-ghost btn-small" onClick={exportTxt} disabled={history.length === 0}>
-              Unduh .txt
+          <p className="sub">
+            {filteredHistory.length} hari tercatat • {isAdmin ? 'Semua karyawan' : session.nama}
+            {liveOn ? ' • diperbarui otomatis' : ''}
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+            <button className="btn btn-ghost btn-small" onClick={refreshFromServer} disabled={refreshing}>
+              {refreshing ? 'Memuat…' : '🔄 Muat Ulang dari Server'}
             </button>
           </div>
-          <p className="hint" style={{ fontSize: 12, color: '#6b7280', fontWeight: 500, marginTop: 8, lineHeight: 1.5 }}>
-            File .csv bisa langsung dibuka di Microsoft Excel (pemisah titik koma, sesuai Excel Indonesia).
-          </p>
-          {history.length === 0 ? (
+          {isAdmin && (
+            <div className="field">
+              <label>Filter karyawan</label>
+              <select
+                value={filterUser}
+                onChange={(e) => setFilterUser(e.target.value)}
+                style={{ width: '100%', padding: '12px 14px', fontSize: 15, fontWeight: 600, border: '1.5px solid #e5e7eb', borderRadius: 14, background: '#fff', color: '#111111', outline: 'none' }}
+              >
+                <option value="semua">Semua karyawan</option>
+                {users.filter((u) => u.role === 'karyawan' || !u.role).map((u) => (
+                  <option key={u.username} value={u.username}>{u.nama} (@{u.username})</option>
+                ))}
+                <option value="admin">Administrator (@admin)</option>
+              </select>
+            </div>
+          )}
+          {isAdmin && (
+            <>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button className="btn btn-primary btn-small" onClick={exportCsv} disabled={filteredHistory.length === 0}>
+                  ⬇️ Unduh Excel (.csv)
+                </button>
+                <button className="btn btn-ghost btn-small" onClick={exportTxt} disabled={filteredHistory.length === 0}>
+                  Unduh .txt
+                </button>
+              </div>
+              <p className="hint" style={{ fontSize: 12, color: '#6b7280', fontWeight: 500, marginTop: 8, lineHeight: 1.5 }}>
+                File .csv bisa langsung dibuka di Microsoft Excel (pemisah titik koma, sesuai Excel Indonesia). Data diambil dari server Firebase.
+              </p>
+            </>
+          )}
+          {filteredHistory.length === 0 ? (
             <div className="empty">Belum ada data absensi.<br />Lakukan check-in “Hadir” di tab Beranda saat berada di kantor.</div>
           ) : (
             <div style={{ marginTop: 8 }}>
-              {[...history].sort((a, b) => (a.tanggal < b.tanggal ? 1 : -1)).map((r) => (
-                <div className="hist-item" key={r.tanggal}>
+              {[...filteredHistory].sort((a, b) => (a.tanggal < b.tanggal ? 1 : -1)).map((r) => (
+                <div className="hist-item" key={`${r.tanggal}-${r.username || 'tanpa-akun'}`}>
                   <div className="hist-head">
                     <span className="d">{fmtDateShort(r.tanggal)}</span>
                     <span>
-                      <span className={`badge ${r.masukStatus === 'Tepat Waktu' ? 'badge-green' : 'badge-red'}`}>{r.masukStatus || '—'}</span>{' '}
-                      <button className="del-btn" onClick={() => deleteRecord(r.tanggal)}>Hapus</button>
+                      <span className={`badge ${r.status === 'Tepat Waktu' ? 'badge-green' : 'badge-red'}`}>{r.status || '—'}</span>{' '}
+                      {isAdmin && <button className="del-btn" onClick={() => deleteRecord(r.tanggal, r.username)}>Hapus</button>}
                     </span>
                   </div>
+                  {isAdmin && (
+                    <div className="hist-meta" style={{ marginTop: 6, marginBottom: 0 }}>
+                      👤 {r.nama || r.username || 'Karyawan'} (@{r.username || '-'})
+                    </div>
+                  )}
                   <div className="hist-grid">
-                    <div className="cell"><span className="k">Masuk</span><span className="v">{r.masukJam ? `${r.masukJam} WIB` : '—'}</span></div>
-                    <div className="cell"><span className="k">Pulang</span><span className="v">{r.pulangJam ? `${r.pulangJam} WIB` : '—'}</span></div>
-                    <div className="cell"><span className="k">Durasi kerja</span><span className="v">{r.pulangJam ? fmtDuration(minutesBetween(r.masukJam, r.pulangJam)) : 'Belum pulang'}</span></div>
-                    <div className="cell"><span className="k">Jarak saat absen</span><span className="v">{r.masukJarak != null ? `${r.masukJarak} m` : '—'}</span></div>
+                    <div className="cell"><span className="k">Masuk</span><span className="v">{r.jamMasuk ? `${r.jamMasuk} WIB` : '—'}</span></div>
+                    <div className="cell"><span className="k">Pulang</span><span className="v">{r.jamPulang ? `${r.jamPulang} WIB` : '—'}</span></div>
+                    <div className="cell"><span className="k">Durasi kerja</span><span className="v">{r.jamPulang ? (r.durasiKerja || fmtDuration(minutesBetween(r.jamMasuk, r.jamPulang))) : 'Belum pulang'}</span></div>
+                    <div className="cell"><span className="k">Jarak saat absen</span><span className="v">{r.jarak != null ? `${r.jarak} m` : '—'}</span></div>
                   </div>
                   <div className="hist-meta">
                     Lokasi masuk: {r.masukLat != null ? `${r.masukLat.toFixed(5)}, ${r.masukLng.toFixed(5)}` : '—'}
@@ -491,29 +1001,22 @@ export default function Page() {
         </div>
       )}
 
-      {tab === 'pengaturan' && (
+      {tab === 'pengaturan' && isAdmin && (
         <>
           <div className="card">
             <p className="kicker">Pengaturan</p>
             <h2>Profil &amp; Kantor</h2>
-            <p className="sub">Disimpan di perangkat ini (localStorage).</p>
-
-            <div className="field">
-              <label>Nama karyawan</label>
-              <input
-                type="text"
-                value={settings.nama}
-                onChange={(e) => persistSettings({ ...settings, nama: e.target.value })}
-                placeholder="Nama karyawan"
-              />
-            </div>
+            <p className="sub">
+              Tersimpan di server Firebase{settingsDocExists ? '' : ' (dokumen pengaturan belum ada di server — tekan “Simpan Pengaturan” untuk membuatnya)'}.
+              Hanya admin yang bisa membuka halaman ini.
+            </p>
 
             <div className="field">
               <label>Nama kantor</label>
               <input
                 type="text"
                 value={settings.officeName || ''}
-                onChange={(e) => persistSettings({ ...settings, officeName: e.target.value })}
+                onChange={(e) => setSettings({ ...settings, officeName: e.target.value })}
                 placeholder="Nama kantor"
               />
             </div>
@@ -533,7 +1036,7 @@ export default function Page() {
                 <input
                   type="number" step="any"
                   value={settings.officeLat ?? ''}
-                  onChange={(e) => persistSettings({ ...settings, officeLat: e.target.value === '' ? null : Number(e.target.value) })}
+                  onChange={(e) => setSettings({ ...settings, officeLat: e.target.value === '' ? null : Number(e.target.value) })}
                   placeholder="-7.571667"
                 />
               </div>
@@ -542,7 +1045,7 @@ export default function Page() {
                 <input
                   type="number" step="any"
                   value={settings.officeLng ?? ''}
-                  onChange={(e) => persistSettings({ ...settings, officeLng: e.target.value === '' ? null : Number(e.target.value) })}
+                  onChange={(e) => setSettings({ ...settings, officeLng: e.target.value === '' ? null : Number(e.target.value) })}
                   placeholder="109.932861"
                 />
               </div>
@@ -554,7 +1057,7 @@ export default function Page() {
                 <input
                   type="number" min="10" step="10"
                   value={settings.radius}
-                  onChange={(e) => persistSettings({ ...settings, radius: Math.max(10, Number(e.target.value) || 100) })}
+                  onChange={(e) => setSettings({ ...settings, radius: Math.max(10, Number(e.target.value) || 100) })}
                 />
                 <p className="hint">Absen hanya valid di dalam radius ini dari titik kantor.</p>
               </div>
@@ -563,17 +1066,72 @@ export default function Page() {
                 <input
                   type="time"
                   value={settings.jamMasuk}
-                  onChange={(e) => persistSettings({ ...settings, jamMasuk: e.target.value || '08:00' })}
+                  onChange={(e) => setSettings({ ...settings, jamMasuk: e.target.value || '08:00' })}
                 />
                 <p className="hint">Check-in setelah jam ini = terlambat.</p>
               </div>
             </div>
 
+            <button className="btn btn-primary btn-block" onClick={saveSettingsForm} disabled={busy}>
+              💾 Simpan Pengaturan ke Server
+            </button>
+
             {saveNote && <div className="msg msg-ok">{saveNote}</div>}
 
             <div className="msg msg-info" style={{ marginTop: 16 }}>
               Status titik kantor: <b>{officeSet ? `${settings.officeName || 'Kantor'} (${settings.officeLat}, ${settings.officeLng}) • radius ${settings.radius} m` : 'Belum disetel'}</b>
+              <br />Server Firebase: <b>{fbStatus === 'ready' ? `tersambung (project ${fbProject || '-'})` : 'belum tersambung'}</b>
             </div>
+          </div>
+
+          <div className="card">
+            <p className="kicker">Keamanan</p>
+            <h2>Ganti Password Admin</h2>
+            <p className="sub">Ganti password akun admin Anda ({settings.adminUser || 'admin'}). Tersimpan di server Firebase.</p>
+            <form onSubmit={changeOwnPassword}>
+              <div className="field">
+                <label>Password lama</label>
+                <input type="password" autoComplete="current-password" value={pwChange.lama} onChange={(e) => setPwChange({ ...pwChange, lama: e.target.value })} />
+              </div>
+              <div className="field-row">
+                <div className="field">
+                  <label>Password baru</label>
+                  <input type="password" autoComplete="new-password" value={pwChange.baru} onChange={(e) => setPwChange({ ...pwChange, baru: e.target.value })} />
+                </div>
+                <div className="field">
+                  <label>Konfirmasi password baru</label>
+                  <input type="password" autoComplete="new-password" value={pwChange.konfirmasi} onChange={(e) => setPwChange({ ...pwChange, konfirmasi: e.target.value })} />
+                </div>
+              </div>
+              {pwNote && <div className={`msg msg-${pwNote.type}`}>{pwNote.text}</div>}
+              <button className="btn btn-dark btn-block" type="submit">Simpan Password Baru</button>
+            </form>
+            {adminIsDefault && (
+              <div className="msg msg-error" style={{ marginTop: 12 }}>
+                ⚠️ Password admin masih <b>admin123</b> (bawaan). Segera ganti supaya hanya Anda yang bisa masuk sebagai admin.
+              </div>
+            )}
+          </div>
+
+          <div className="card">
+            <p className="kicker">Firebase</p>
+            <h2>Koneksi Firebase</h2>
+            <p className="sub">
+              Status: <b>{fbStatus === 'ready' ? `tersambung (project ${fbProject || '-'})` : fbStatus === 'no-config' ? 'config belum diisi' : 'tidak tersambung'}</b>.
+              Tempel config JSON dari Firebase Console di bawah ini bila ingin mengganti koneksi tanpa rebuild — config ini tersimpan di perangkat ini saja.
+            </p>
+            <div className="field">
+              <label>Config Firebase (JSON)</label>
+              <textarea
+                rows={6}
+                value={cfgText}
+                onChange={(e) => setCfgText(e.target.value)}
+                placeholder='{"apiKey": "...", "authDomain": "...", "projectId": "...", "storageBucket": "...", "messagingSenderId": "...", "appId": "..."}'
+                style={{ width: '100%', padding: '12px 14px', fontSize: 13, fontWeight: 600, border: '1.5px solid #e5e7eb', borderRadius: 14, background: '#fff', color: '#111111', outline: 'none', fontFamily: 'monospace' }}
+              />
+            </div>
+            {cfgNote && <div className={`msg msg-${cfgNote.type}`}>{cfgNote.text}</div>}
+            <button className="btn btn-dark btn-block" onClick={saveFirebaseConfig}>Simpan Config &amp; Muat Ulang</button>
           </div>
 
           <div className="note">
@@ -581,14 +1139,85 @@ export default function Page() {
             serta halaman yang dibuka lewat HTTPS. Jarak dihitung dengan rumus Haversine dari titik kantor.
             Akurasi GPS HP biasanya ±5–20 meter — di dalam gedung bisa lebih besar, jadi atur radius secukupnya
             (mis. 100–200 m). Aplikasi ini tidak dapat mendeteksi lokasi GPS yang dipalsukan (mock location).
+            <br /><br />
+            <b>Tentang keamanan login:</b> Akun dan catatan absensi tersimpan di Firebase milik admin, tanpa
+            server sendiri. Login ini membatasi karyawan biasa agar tidak mengubah pengaturan, tetapi password
+            tersimpan sebagai teks biasa (bukan enkripsi) dan siapa pun yang memegang config Firebase bisa
+            membaca/menulis data — <b>bukan pengaman tingkat bank</b>, cukup untuk kebutuhan kantor desa.
           </div>
         </>
       )}
 
-      <nav className="nav">
+      {tab === 'karyawan' && isAdmin && (
+        <div className="card">
+          <p className="kicker">Kelola Karyawan</p>
+          <h2>Akun Karyawan</h2>
+          <p className="sub">Buat akun login untuk karyawan (tersimpan di server Firebase). Karyawan hanya bisa absen dan melihat riwayatnya sendiri — tidak bisa membuka Pengaturan atau mengubah titik kantor.</p>
+
+          <form onSubmit={addUser}>
+            <div className="field">
+              <label>Nama lengkap</label>
+              <input type="text" value={newUser.nama} onChange={(e) => setNewUser({ ...newUser, nama: e.target.value })} placeholder="contoh: Budi Santoso" />
+            </div>
+            <div className="field-row">
+              <div className="field">
+                <label>Username</label>
+                <input type="text" value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} placeholder="contoh: budi" autoCapitalize="none" />
+              </div>
+              <div className="field">
+                <label>Password</label>
+                <input type="password" autoComplete="new-password" value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} placeholder="minimal 4 karakter" />
+              </div>
+            </div>
+            {userNote && <div className={`msg msg-${userNote.type}`}>{userNote.text}</div>}
+            <button className="btn btn-primary btn-block" type="submit">＋ Tambah Karyawan</button>
+          </form>
+
+          <div style={{ marginTop: 20 }}>
+            {users.filter((u) => u.role === 'karyawan' || !u.role).length === 0 ? (
+              <div className="empty">Belum ada akun karyawan.<br />Tambahkan karyawan lewat form di atas.</div>
+            ) : (
+              users.filter((u) => u.role === 'karyawan' || !u.role).map((u) => (
+                <div className="hist-item" key={u.username}>
+                  <div className="hist-head">
+                    <span className="d">{u.nama}</span>
+                    <span className="badge badge-green">Karyawan</span>
+                  </div>
+                  <div className="hist-meta">Username: @{u.username}</div>
+                  <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                    <input
+                      type="password"
+                      placeholder="Password baru"
+                      value={rowPw[u.username] || ''}
+                      onChange={(e) => setRowPw((p) => ({ ...p, [u.username]: e.target.value }))}
+                      style={{ flex: '1 1 160px', padding: '10px 12px', fontSize: 14, fontWeight: 600, border: '1.5px solid #e5e7eb', borderRadius: 12, outline: 'none' }}
+                    />
+                    <button className="btn btn-ghost btn-small" onClick={() => resetUserPassword(u.username)}>Ubah Password</button>
+                    <button className="btn btn-ghost btn-small" style={{ color: '#b91c1c' }} onClick={() => removeUser(u.username)}>Hapus</button>
+                  </div>
+                </div>
+              ))
+            )}
+            <div className="hist-item">
+              <div className="hist-head">
+                <span className="d">Administrator</span>
+                <span className="badge badge-orange">Admin</span>
+              </div>
+              <div className="hist-meta">Username: @{settings.adminUser || 'admin'} • Akun admin tidak bisa dihapus.</div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <nav className="nav" style={{ gridTemplateColumns: isAdmin ? '1fr 1fr 1fr 1fr' : '1fr 1fr' }}>
         <button className={tab === 'beranda' ? 'active' : ''} onClick={() => setTab('beranda')}>🏠 Beranda</button>
         <button className={tab === 'riwayat' ? 'active' : ''} onClick={() => setTab('riwayat')}>🗓️ Riwayat</button>
-        <button className={tab === 'pengaturan' ? 'active' : ''} onClick={() => setTab('pengaturan')}>⚙️ Pengaturan</button>
+        {isAdmin && (
+          <>
+            <button className={tab === 'pengaturan' ? 'active' : ''} onClick={() => setTab('pengaturan')}>⚙️ Pengaturan</button>
+            <button className={tab === 'karyawan' ? 'active' : ''} onClick={() => setTab('karyawan')}>👥 Karyawan</button>
+          </>
+        )}
       </nav>
     </div>
   );
